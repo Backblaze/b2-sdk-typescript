@@ -1,0 +1,2 @@
+kind: Fixed
+body: Correct relative module references in CommonJS declarations so Node16 and NodeNext consumers resolve the matching CJS type graph.
