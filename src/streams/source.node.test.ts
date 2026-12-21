@@ -2,6 +2,7 @@ import { constants } from 'node:fs'
 import {
   appendFile,
   chmod,
+  lstat,
   mkdtemp,
   open as openFile,
   rename,
@@ -20,6 +21,27 @@ import { FileSource, toContentSource } from './source.ts'
 
 const decoder = new TextDecoder()
 const isWindows = process.platform === 'win32'
+
+// Metadata timestamps need not advance on immediately adjacent filesystem calls.
+// Establish the observable change this test intends to exercise, or fail clearly.
+async function mutateWithChangedCtime(
+  path: string,
+  originalCtimeMs: number,
+  mutate: () => Promise<void>,
+) {
+  const deadline = performance.now() + 2_000
+  while (true) {
+    await mutate()
+    const changed = await lstat(path)
+    if (changed.ctimeMs !== originalCtimeMs) return changed
+    if (performance.now() >= deadline) {
+      throw new Error(
+        'Test precondition failed: filesystem did not expose changed ctime after mutation',
+      )
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1))
+  }
+}
 
 describe.skipIf(isWindows)('FileSource', () => {
   let tmpDir: string
@@ -300,8 +322,12 @@ describe.skipIf(isWindows)('FileSource', () => {
     const path = join(tmpDir, 'chmod.txt')
     await writeFile(path, 'metadata-only')
 
+    const before = await lstat(path)
     const source = new FileSource(path)
-    await chmod(path, 0o400)
+    const changed = await mutateWithChangedCtime(path, before.ctimeMs, () => chmod(path, 0o400))
+    expect(changed.size).toBe(before.size)
+    expect(changed.mtimeMs).toBe(before.mtimeMs)
+    expect(changed.mode).not.toBe(before.mode)
 
     await expect(source.toArrayBuffer()).rejects.toThrow(/modified before read/)
   })
@@ -332,9 +358,14 @@ describe.skipIf(isWindows)('FileSource', () => {
     await writeFile(path, 'original data')
     await utimes(path, fixedTime, fixedTime)
 
+    const before = await lstat(path)
     const source = new FileSource(path)
-    await writeFile(path, 'tampered data')
-    await utimes(path, fixedTime, fixedTime)
+    const changed = await mutateWithChangedCtime(path, before.ctimeMs, async () => {
+      await writeFile(path, 'tampered data')
+      await utimes(path, fixedTime, fixedTime)
+    })
+    expect(changed.size).toBe(before.size)
+    expect(changed.mtimeMs).toBe(before.mtimeMs)
 
     await expect(source.toArrayBuffer()).rejects.toThrow(/modified before read/)
   })
