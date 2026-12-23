@@ -59,7 +59,7 @@ gh release create v0.1.0 --title v0.1.0 \
 Now wire up OIDC so every future release publishes from CI with zero secrets:
 
 1. **npmjs.com → `@backblaze-labs/b2-sdk` → Settings → Trusted publishing → add a GitHub Actions publisher:**
-   - **Organization or user**: `backblaze-labs`
+   - **Organization or user**: `Backblaze`
    - **Repository**: `b2-sdk-typescript`
    - **Workflow filename**: `release.yml`
    - **Environment**: leave blank (the workflow declares none)
