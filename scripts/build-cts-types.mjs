@@ -8,17 +8,15 @@
 // type entries, and downstream TS projects that `require()` the SDK see
 // "Cannot find type declarations" errors.
 //
-// `.d.ts` and `.d.cts` share identical declaration syntax — the extension
-// is purely a hint to TS's resolver about which module format to expect at
-// the corresponding `.js`/`.cjs` runtime file — so a byte-for-byte copy is
-// the correct transform. We also copy the matching `.d.ts.map` to
-// `.d.cts.map` so go-to-definition keeps working for CJS consumers; the
-// map's internal `file` field still points at the `.d.ts` name, which
-// TypeScript tolerates and tooling treats as a best-effort reference.
+// CJS declarations must reference their sibling CJS declarations, not the ESM
+// graph. Rewrite relative module references only; bare dependencies, arbitrary
+// string literal types and the original ESM declarations remain unchanged.
+// Source maps remain best-effort copies, as before this graph correction.
 
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const distDir = join(here, '..', 'dist')
@@ -37,13 +35,56 @@ async function walk(dir) {
   return files
 }
 
+function commonJsReference(value) {
+  if (!value.startsWith('./') && !value.startsWith('../')) return value
+  if (value.endsWith('.d.ts')) return value.slice(0, -5) + '.d.cts'
+  if (value.endsWith('.js')) return value.slice(0, -3) + '.cjs'
+  return value
+}
+
+function commonJsDeclaration(source, filename) {
+  const parsed = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true)
+  const edits = []
+  function moduleSpecifier(node) {
+    if (!node || !ts.isStringLiteral(node)) return
+    const changed = commonJsReference(node.text)
+    if (changed !== node.text)
+      edits.push({ start: node.getStart(parsed), end: node.end, value: JSON.stringify(changed) })
+  }
+  function visit(node) {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+      moduleSpecifier(node.moduleSpecifier)
+    else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument))
+      moduleSpecifier(node.argument.literal)
+    else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference)
+    )
+      moduleSpecifier(node.moduleReference.expression)
+    else if (ts.isModuleDeclaration(node)) moduleSpecifier(node.name)
+    ts.forEachChild(node, visit)
+  }
+  visit(parsed)
+  for (const reference of parsed.referencedFiles) {
+    const changed = commonJsReference(reference.fileName)
+    if (changed !== reference.fileName)
+      edits.push({ start: reference.pos, end: reference.end, value: changed })
+  }
+  for (const edit of edits.sort((a, b) => b.start - a.start))
+    source = source.slice(0, edit.start) + edit.value + source.slice(edit.end)
+  return source
+}
+
 try {
   const files = await walk(distDir)
   let mirroredDts = 0
   let mirroredMap = 0
   for (const file of files) {
     if (file.endsWith('.d.ts')) {
-      await fs.copyFile(file, file.replace(/\.d\.ts$/, '.d.cts'))
+      await fs.writeFile(
+        file.replace(/\.d\.ts$/, '.d.cts'),
+        commonJsDeclaration(await fs.readFile(file, 'utf8'), file),
+      )
       mirroredDts += 1
     } else if (file.endsWith('.d.ts.map')) {
       await fs.copyFile(file, file.replace(/\.d\.ts\.map$/, '.d.cts.map'))

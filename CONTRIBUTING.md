@@ -22,6 +22,7 @@ pnpm test
 | Command | Purpose |
 |---|---|
 | `pnpm build` | Build ESM + CJS + DTS via Vite library mode |
+| `pnpm run test:cjs:declarations` | Verify CJS declaration graphs with real Node16/NodeNext consumers and runtime resolution |
 | `pnpm test` | Run tests (Vitest; in-memory simulator, and the standalone b2-simulator for migrated files: run `pnpm run simulator:fetch` once) |
 | `pnpm test:known-defects` | Run the known-defect tests in `tests/known-defects/` (they assert correct behaviour that is not implemented yet, so this command exits non-zero until the defects are fixed; it runs `pnpm build` first because the example-program tests spawn the built package). See `tests/known-defects/README.md` |
 | `pnpm test:watch` | Run tests in watch mode |
